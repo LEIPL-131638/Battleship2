@@ -1,0 +1,152 @@
+# Complete CI/CD Pipeline - Engenharia de Software (Ficha Laboratorial n.º 6)
+#
+# Executes sequentially on every push to master/main:
+#   1. Checkout code
+#   2. Check dependencies
+#   3. Compile project (mvn clean compile)
+#   4. Run unit tests (mvn test)
+#   5. SonarQube Cloud Quality Gate (runs when SONAR_TOKEN + vars are configured)
+#   6. Build Docker image
+#   7. Publish Docker image to Docker Hub (runs when DOCKERHUB_* secrets are configured)
+#   8. Update documentation in docs/ for GitHub Pages (branch master -> /docs)
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions -> Secrets):
+#   - DOCKERHUB_USERNAME  (Docker Hub username)
+#   - DOCKERHUB_TOKEN     (Docker Hub access token)
+#   - SONAR_TOKEN         (SonarQube Cloud token)
+#
+# Repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   - SONAR_ORGANIZATION  (SonarQube Cloud organization key)
+#   - SONAR_PROJECT_KEY   (SonarQube Cloud project key)
+
+name: Complete CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "master", "main" ]
+    paths-ignore:
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOCKER_IMAGE_NAME: battleship-game
+
+jobs:
+  complete-pipeline:
+    name: CI/CD Pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: 2. Check dependencies
+        run: mvn -B dependency:tree --file pom.xml
+
+      - name: 3. Compile project
+        run: mvn -B clean compile --file pom.xml
+
+      - name: 4. Run unit tests
+        run: mvn -B test --file pom.xml
+
+      - name: 5. SonarQube Cloud analysis & Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORG: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_ORG" ] && [ -n "$SONAR_KEY" ]; then
+            mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+              -DskipTests \
+              -Dsonar.host.url=https://sonarcloud.io \
+              -Dsonar.organization="$SONAR_ORG" \
+              -Dsonar.projectKey="$SONAR_KEY" \
+              -Dsonar.qualitygate.wait=true
+          else
+            echo "::notice::Skipping SonarQube Cloud Quality Gate (set SONAR_TOKEN secret and SONAR_ORGANIZATION/SONAR_PROJECT_KEY variables to enable)."
+          fi
+
+      - name: Package JAR
+        run: mvn -B package -DskipTests --file pom.xml
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check Docker Hub credentials
+        id: dockerhub_check
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docker Hub secrets not configured; building image locally only."
+          fi
+
+      - name: 6. Build Docker image (local verification)
+        if: steps.dockerhub_check.outputs.enabled != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ${{ env.DOCKER_IMAGE_NAME }}:latest
+
+      - name: Login to Docker Hub
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 6-7. Build and publish Docker image to Docker Hub
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE_NAME }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 8. Generate Maven Site and Javadoc documentation
+        run: |
+          mvn -B site -DskipTests --file pom.xml
+          mvn -B javadoc:javadoc --file pom.xml
+          if [ -f .github/pages/index.html ]; then
+            cp .github/pages/index.html docs/index.html
+          fi
+
+      - name: Upload documentation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-pages-docs
+          path: docs
+
+      - name: Commit updated docs to repository (GitHub Pages)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: update Maven site and Javadoc [skip ci]"
+            git push
+          else
+            echo "Documentation is already up to date."
+          fi

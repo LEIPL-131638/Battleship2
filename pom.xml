@@ -10,7 +10,7 @@
 
 	<name>BattleshipGame</name>
 	<description>A Battleship Game player.</description>
-	<url>https://github.com/britoeabreu/Battleship2.git</url>
+	<url>https://github.com/LEIPL-131638/Battleship2</url>
 
 	<developers>
 	  <developer>
@@ -219,6 +219,15 @@
 				<version>3.12.0</version>
 				<configuration>
 					<outputDirectory>${project.basedir}/docs</outputDirectory>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-javadoc-plugin</artifactId>
+				<version>3.10.1</version>
+				<configuration>
+					<outputDirectory>${project.basedir}/docs</outputDirectory>
+					<failOnError>false</failOnError>
 				</configuration>
 			</plugin>
 		</plugins>
