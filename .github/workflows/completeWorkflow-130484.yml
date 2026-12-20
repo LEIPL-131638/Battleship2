@@ -1,0 +1,107 @@
+name: Complete Workflow
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+  packages: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  complete-workflow:
+    name: Build, test, analyse, publish and deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Obter o código-fonte
+      - name: Checkout do código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 2. Preparar o Java e verificar dependências
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Verificar dependências
+        run: mvn --batch-mode dependency:resolve
+
+      # 3. Compilar
+      - name: Compilar projeto
+        run: mvn --batch-mode clean compile
+
+      # 4. Testes unitários
+      - name: Executar testes unitários
+        run: mvn --batch-mode test
+
+      # 5. Análise SonarQube Cloud e validação do Quality Gate
+      - name: Analisar código no SonarQube Cloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          mvn --batch-mode sonar:sonar \
+            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }} \
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+
+      - name: Validar Quality Gate
+        uses: SonarSource/sonarqube-quality-gate-action@v1
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+
+      # 6. Construir e 7. publicar a imagem Docker no Docker Hub
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Iniciar sessão no Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Preparar etiquetas da imagem
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=
+
+      - name: Construir e publicar imagem Docker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # 8. Gerar e publicar a documentação no GitHub Pages
+      - name: Gerar documentação Maven
+        run: mvn --batch-mode site
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Carregar artefacto do GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./target/site
+
+      - name: Publicar documentação no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
