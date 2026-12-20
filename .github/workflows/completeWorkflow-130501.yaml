@@ -24,10 +24,6 @@ on:
       - main
     paths-ignore:
       - "docs/**"
-  pull_request:
-    branches:
-      - master
-      - main
   workflow_dispatch:
 
 permissions:
@@ -52,7 +48,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -94,13 +90,13 @@ jobs:
           DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
             DH_USER_LOWER="$(echo "$DH_USER" | tr '[:upper:]' '[:lower:]')"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "user_lower=$DH_USER_LOWER" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Docker Hub push skipped (PR event or DOCKERHUB_* secrets not set); building image locally."
+            echo "::notice::Docker Hub secrets not configured; building image locally only."
           fi
 
       - name: 6. Build Docker image
@@ -151,14 +147,15 @@ jobs:
           touch docs/.nojekyll
 
       - name: 8b. Update GitHub Pages documentation (master/main only)
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs
           if ! git diff --cached --quiet; then
             git commit -m "docs: update Maven site and Javadoc (130501) [skip ci]"
-            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git checkout -- .
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}"
             git push
           else
             echo "Documentation is already up to date."
