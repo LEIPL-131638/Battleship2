@@ -1,0 +1,165 @@
+# Complete CI/CD Pipeline (Individual - Miguel Assuncao, n. 130501)
+# Engenharia de Software - Ficha Laboratorial n. 6 (Parte F)
+#
+# Executes sequentially on push to master/main (and workflow_dispatch):
+#   1. Checkout code
+#   2. Check dependencies
+#   3. Compile project (mvn clean compile)
+#   4. Run unit tests (mvn test)
+#   5. SonarQube Cloud analysis & Quality Gate
+#   6. Build Docker image
+#   7. Publish Docker image to Docker Hub
+#   8. Update Maven Site + Javadoc documentation in docs/ (GitHub Pages)
+#
+# Uses the repository's shared Secrets & Variables:
+#   Secrets:   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, SONAR_TOKEN
+#   Variables: SONAR_ORGANIZATION, SONAR_PROJECT_KEY
+
+name: Complete CI/CD Pipeline (130501)
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    paths-ignore:
+      - "docs/**"
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "complete-cicd-130501-${{ github.ref }}"
+  cancel-in-progress: false
+
+env:
+  DOCKER_IMAGE_NAME: battleship-game
+
+jobs:
+  complete-pipeline-130501:
+    name: CI/CD Pipeline (130501)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: 2. Check dependencies
+        run: mvn -B dependency:resolve dependency:tree -DoutputFile=target/dependency-tree.txt --file pom.xml
+
+      - name: 3. Compile project
+        run: mvn -B clean compile --file pom.xml
+
+      - name: 4. Run unit tests
+        run: mvn -B test --file pom.xml
+
+      - name: 5. SonarQube Cloud analysis & Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_ORG: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_ORG" ] && [ -n "$SONAR_KEY" ]; then
+            mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+              -DskipTests \
+              -Dsonar.host.url=https://sonarcloud.io \
+              -Dsonar.organization="$SONAR_ORG" \
+              -Dsonar.projectKey="$SONAR_KEY" \
+              -Dsonar.qualitygate.wait=true
+          else
+            echo "::notice::SonarQube Cloud skipped: configure SONAR_TOKEN secret and SONAR_ORGANIZATION / SONAR_PROJECT_KEY variables."
+          fi
+
+      - name: Package executable JAR
+        run: mvn -B package -DskipTests --file pom.xml
+
+      - name: Check Docker Hub credentials
+        id: dockerhub_check
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+            DH_USER_LOWER="$(echo "$DH_USER" | tr '[:upper:]' '[:lower:]')"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "user_lower=$DH_USER_LOWER" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docker Hub push skipped (PR event or DOCKERHUB_* secrets not set); building image locally."
+          fi
+
+      - name: 6. Build Docker image
+        env:
+          DH_USER_LOWER: ${{ steps.dockerhub_check.outputs.user_lower }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          SHORT_SHA="${IMAGE_TAG::7}"
+          if [ "${{ steps.dockerhub_check.outputs.enabled }}" = "true" ]; then
+            docker build \
+              -t "${DOCKER_IMAGE_NAME}:latest" \
+              -t "${DH_USER_LOWER}/${DOCKER_IMAGE_NAME}:latest" \
+              -t "${DH_USER_LOWER}/${DOCKER_IMAGE_NAME}:${SHORT_SHA}" \
+              .
+          else
+            docker build -t "${DOCKER_IMAGE_NAME}:latest" .
+          fi
+
+      - name: 7a. Log in to Docker Hub
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 7b. Publish Docker image to Docker Hub
+        if: steps.dockerhub_check.outputs.enabled == 'true'
+        env:
+          DH_USER_LOWER: ${{ steps.dockerhub_check.outputs.user_lower }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          SHORT_SHA="${IMAGE_TAG::7}"
+          docker push "${DH_USER_LOWER}/${DOCKER_IMAGE_NAME}:latest"
+          docker push "${DH_USER_LOWER}/${DOCKER_IMAGE_NAME}:${SHORT_SHA}"
+
+      - name: 8a. Generate Maven Site and Javadoc in docs/
+        run: |
+          if [ -f docs/index.html ]; then
+            cp docs/index.html /tmp/custom-index.html
+          fi
+          mvn -B site -DskipTests --file pom.xml
+          mvn -B javadoc:javadoc --file pom.xml
+          if [ -f .github/pages/index.html ]; then
+            cp .github/pages/index.html docs/index.html
+          elif [ -f /tmp/custom-index.html ]; then
+            cp /tmp/custom-index.html docs/index.html
+          fi
+          touch docs/.nojekyll
+
+      - name: 8b. Update GitHub Pages documentation (master/main only)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: update Maven site and Javadoc (130501) [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push
+          else
+            echo "Documentation is already up to date."
+          fi
