@@ -1,4 +1,4 @@
-﻿# Complete CI/CD Pipeline - Engenharia de Software (Ficha Laboratorial n.Âº 6)
+# Complete CI/CD Pipeline - Engenharia de Software (Ficha Laboratorial n.Âº 6)
 #
 # Executes sequentially on every push to master/main:
 #   1. Checkout code
@@ -41,7 +41,7 @@ jobs:
 
     steps:
       - name: 1. Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
