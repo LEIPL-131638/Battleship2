@@ -25,7 +25,7 @@ public class Tasks {
 	/**
 	 * Strings to be used by the user
 	 */
-	private static final String playerName = "Player";
+	private static final String PLAYER_NAME = "Player";
 	private static final int MAX_SHIPS = 11;
 	private static final String AJUDA = "ajuda";
 	private static final String GERAFROTA = "gerafrota";
@@ -85,7 +85,7 @@ public class Tasks {
 						game.printMyBoard(true, false);
 
 						if (game.getRemainingShips() == 0) {
-							scoreboard.saveGame(game, playerName, "Vitória");
+							scoreboard.saveGame(game, PLAYER_NAME, "Vitória");
 							game.over();
 							System.exit(0);
 						}
