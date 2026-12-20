@@ -95,7 +95,7 @@ jobs:
         run: mvn --batch-mode site
 
       - name: Configurar GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Carregar artefacto do GitHub Pages
         uses: actions/upload-pages-artifact@v3
