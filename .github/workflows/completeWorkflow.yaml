@@ -1,4 +1,4 @@
-﻿# Complete CI/CD Pipeline - Engenharia de Software (Ficha Laboratorial n.Âº 6)
+# Complete CI/CD Pipeline - Engenharia de Software (Ficha Laboratorial n.Âº 6)
 #
 # Executes sequentially on every push to master/main:
 #   1. Checkout code
@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
