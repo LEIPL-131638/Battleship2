@@ -17,7 +17,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-      - uses: JetBrains/qodana-action@v2026.2
+      - uses: JetBrains/qodana-action@v2026.3
         with:
           args: --config qodana-130478.yaml
           use-annotations: true
